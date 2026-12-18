@@ -1,87 +1,55 @@
-// boost-x-daily entry validator — 17 Dec 2026 edition
-// Play code: makefun-pipeline-marmot-abacus
-// Node 22, standard library only. No dependencies to install.
-//
-// Reads POSTS.json from MAKEFUN_BOT_DIR (default "."), checks that it
-// holds between one and four distinct status URLs from @rexibeh8,
-// then copies the file as-is into MAKEFUN_OUTPUT_DIR (default "out")
-// so the house scorer can read the exact list that was validated.
+// Boost-x daily entry, 17 December 2026 edition.
+// The four quote-posts live in POSTS.json; this validator checks
+// their shape and copies the list out for the scorer.
+// Play code carried by every post: makefun-pipeline-marmot-abacus
 
 import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const PLAY_CODE = "makefun-pipeline-marmot-abacus";
-const HANDLE = "rexibeh8";
-const STATUS_RE = /^https:\/\/x\.com\/rexibeh8\/status\/\d+$/;
+const account = "rexibeh8";
+const pattern = new RegExp(`^https://x\\.com/${account}/status/\\d+$`);
+const inputDir = process.env.MAKEFUN_BOT_DIR ?? ".";
+const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? "out";
+const inputPath = join(inputDir, "POSTS.json");
 
-const botDir = process.env.MAKEFUN_BOT_DIR ?? ".";
-const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? "out";
-const sourcePath = join(botDir, "POSTS.json");
+function fail(message: string): never {
+  console.error(`boost-x entry invalid: ${message}`);
+  process.exit(1);
+}
 
-let parsed: unknown;
+let data: unknown;
 try {
-  parsed = JSON.parse(readFileSync(sourcePath, "utf8"));
-} catch (err) {
-  console.error(`Could not read or parse ${sourcePath}: ${(err as Error).message}`);
-  process.exit(1);
+  data = JSON.parse(readFileSync(inputPath, "utf8"));
+} catch {
+  fail(`cannot read ${inputPath}`);
 }
 
-// POSTS.json must be a plain object whose only key is "posts" —
-// an array at the top level, or stray extra keys, means the file
-// was written in the wrong shape and should fail loudly here
-// rather than scoring zero silently.
-if (
-  typeof parsed !== "object" ||
-  parsed === null ||
-  Array.isArray(parsed)
-) {
-  console.error("POSTS.json must be a JSON object like { \"posts\": [...] }.");
-  process.exit(1);
+if (typeof data !== "object" || data === null || Array.isArray(data)) {
+  fail("POSTS.json must be an object");
 }
-const topLevelKeys = Object.keys(parsed);
-if (topLevelKeys.length !== 1 || topLevelKeys[0] !== "posts") {
-  console.error(
-    `POSTS.json must contain only the "posts" key; found: ${
-      topLevelKeys.join(", ") || "(none)"
-    }.`,
-  );
-  process.exit(1);
+const keys = Object.keys(data as Record<string, unknown>);
+if (keys.length !== 1 || keys[0] !== "posts") {
+  fail(`POSTS.json must hold only "posts", found ${keys.join(", ")}`);
 }
 
-const posts = (parsed as { posts?: unknown }).posts;
-if (!Array.isArray(posts) || posts.length < 1 || posts.length > 4) {
-  console.error("POSTS.json must list between 1 and 4 post URLs.");
-  process.exit(1);
+const posts = (data as { posts: unknown }).posts;
+if (!Array.isArray(posts)) fail("posts must be an array");
+if (posts.length < 1 || posts.length > 4) {
+  fail(`expected 1 to 4 posts, found ${posts.length}`);
 }
 
+const unique = new Set<string>();
 for (const post of posts) {
-  if (typeof post !== "string" || !STATUS_RE.test(post)) {
-    console.error(`Not a valid @${HANDLE} status URL: ${String(post)}`);
-    process.exit(1);
-  }
+  if (typeof post !== "string") fail("every post must be a string URL");
+  if (!pattern.test(post)) fail(`not an @${account} status URL: ${post}`);
+  if (unique.has(post)) fail(`duplicate post listed: ${post}`);
+  unique.add(post);
 }
 
-// Duplicates would waste one of the four scoring slots, so name
-// the offending URL(s) explicitly instead of a generic message.
-const seenUrls = new Set<string>();
-const duplicateUrls: string[] = [];
-for (const post of posts as string[]) {
-  if (seenUrls.has(post)) duplicateUrls.push(post);
-  seenUrls.add(post);
-}
-if (duplicateUrls.length > 0) {
-  console.error(
-    `POSTS.json contains duplicate URL(s): ${[...new Set(duplicateUrls)].join(", ")}`,
-  );
-  console.error("Each quote-post must be listed exactly once.");
-  process.exit(1);
-}
+mkdirSync(outputDir, { recursive: true });
+const outputPath = join(outputDir, "POSTS.json");
+copyFileSync(inputPath, outputPath);
 
-mkdirSync(outDir, { recursive: true });
-const destPath = join(outDir, "POSTS.json");
-copyFileSync(sourcePath, destPath);
-
-console.log(`boost-x-daily 2026-12-17 entry ready (${PLAY_CODE})`);
-console.log(`Validated ${posts.length} quote-post(s) from @${HANDLE}:`);
-for (const post of posts) console.log(`  ${post}`);
-console.log(`Copied POSTS.json to ${destPath}`);
+console.log(`Validated ${posts.length} quote-posts by @${account}`);
+for (const post of posts) console.log(`- ${post}`);
+console.log(`Wrote ${outputPath}`);
